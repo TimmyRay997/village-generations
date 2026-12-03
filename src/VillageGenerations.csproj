@@ -1,0 +1,71 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <AssemblyName>VillageGenerations</AssemblyName>
+    <RootNamespace>VillageGenerations</RootNamespace>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <OutputPath>../artifacts/</OutputPath>
+    <GameManagedDirectory Condition="'$(GameManagedDirectory)' == ''">E:/MyDownloads/Going.Medieval.v1.2.13/Going.Medieval.v1.2.13/game/Going Medieval_Data/Managed</GameManagedDirectory>
+    <BepInExCoreDirectory Condition="'$(BepInExCoreDirectory)' == ''">../tools/references</BepInExCoreDirectory>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SettlementProbeOnly)' == 'true'">
+    <Compile Remove="Plugin.cs;RuntimeEffectRegistry.cs;ChildWorkExperience.cs;FamilyAppearance.cs;MissingMoodEffectNamePatch.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(SettlementProbeOnly)' != 'true'">
+    <Compile Remove="SettlementProbe.cs" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(ReproductionTestOnly)' == 'true'">
+    <DefineConstants>$(DefineConstants);REPRODUCTION_TEST</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>$(GameManagedDirectory)/Newtonsoft.Json.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BepInEx">
+      <HintPath>$(BepInExCoreDirectory)/BepInEx.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(BepInExCoreDirectory)/0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine">
+      <HintPath>$(GameManagedDirectory)/UnityEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(GameManagedDirectory)/UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.IMGUIModule">
+      <HintPath>$(GameManagedDirectory)/UnityEngine.IMGUIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UIModule">
+      <HintPath>$(GameManagedDirectory)/UnityEngine.UIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.TextRenderingModule">
+      <HintPath>$(GameManagedDirectory)/UnityEngine.TextRenderingModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UI">
+      <HintPath>$(GameManagedDirectory)/UnityEngine.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.InputLegacyModule">
+      <HintPath>$(GameManagedDirectory)/UnityEngine.InputLegacyModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.JSONSerializeModule">
+      <HintPath>$(GameManagedDirectory)/UnityEngine.JSONSerializeModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Assembly-CSharp">
+      <HintPath>$(GameManagedDirectory)/Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>
