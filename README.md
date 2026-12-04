@@ -1,35 +1,46 @@
-# Village Generations 0.3.16
+# 聚落世代 · Village Generations
 
-A family and population mod for **Going Medieval v1.2.13**, Windows x64, Unity Mono, using **BepInEx 5**.
+给《前往中世纪》加上婚配、自然受孕、育儿和家谱，让聚落里的一家人能过上好几代。适配 **《前往中世纪》1.2.13 · Windows x64 · Unity Mono · BepInEx 5**。
 
-[家谱和年龄速度开发预览 / Family tree and aging preview](docs/family-tree-preview.md)
+A Going Medieval mod for marriage, natural conception, childhood, and family trees. Supports **Going Medieval 1.2.13 on Windows x64 (Unity Mono) with BepInEx 5**.
 
-## Features
+- **给 Agent｜For local agents** → [安装与排障手册 / Agent installation and troubleshooting](docs/install-agent.md)
+- **给玩家｜For players** → [图文安装步骤 / Installation guide](docs/install.md) · [下载 / Download](https://github.com/TimmyRay997/village-generations/releases/latest)
 
-- **Natural conception.** Once per game day, the mod can draw an eligible pair and roll their conception chance. The defaults are 2% for spouses and 2.5% for unmarried pairs. Both must have at least 80 mutual affection by default. Default ages are 16–45 for mothers and 16–60 for fathers. The configurable minimum has a floor of 14. Gestation and population cap default to 30 days and 30 settlers.
-- **Pregnancy.** Adjustable weight gain, reduced combat effectiveness that worsens later in the pregnancy, and experimental visible pregnancy on summer clothes from the second trimester onward. Pregnancy and appearance recover from saved state. Heavy armour and other outfits do not use the summer-clothes prototype.
-- **Nursing and appetite.** The default-on conception pause applies while a mother has a living child under two in the settlement. The setting can be turned off in the mod menu. During this period her work speed is multiplied by 0.8 and her hunger drain by 1.1. Children under two have half the usual hunger drain. The menu switch affects conception eligibility.
-- **Birth and family.** Newborns start at age one, inherit the mother's surname and may inherit skin and hair colour. New parent–child relationships start at a minimum of 50 affection in both directions. Married parents gain +20 mutual affection when their shared child is born. Births appear in personal logs and the village history, with an on-screen announcement. Parents get +12 birth joy; nearby family members can receive comfort and relatives can grieve a death or banishment.
-- **Marriage.** Designate spouses, hold a small in-menu ceremony, divorce or remarry. Wedding moods and shared-bedroom moods depend on affection. An exclusively shared couple's bedroom can satisfy supported private-bedroom requirements. Divorce has its own sadness effect, removed when the same pair remarries.
-- **Child development.** Work is blocked during the first two quarters. Work speed is then 30% until age two, 50% from ages 2–9, and returns to normal at age 10. Ages 2–9 earn 8× and ages 10–15 earn 4× XP from the same amount of eligible work. Construction's timed XP uses 4× in both bands. The game's XP rules, including daily limits, still apply. Repeated practice can unlock the first passion tier. Children under 16 have reduced ranged and melee accuracy; their visual scale grows with age, and facial hair is suppressed before 15.
-- **In-game controls and save support.** Choose whether to enable the mod for your next settlement from the main menu. Adjust core settings from the in-game controls. Per-save family and pregnancy state is stored in the BepInEx configuration directory. Appearance updates on load and once per game day.
+## 婚配和亲友关系 / Marriage and relationships
 
-Nursing uses the game's hunger drain and work speed attributes. It does not add a feeding animation or require another settler to carry food to the child. The pregnancy mesh uses the existing summer clothing, and the marriage ceremony uses menus and logs. A formal wedding event and universal child protection are outside this build.
+![视频插画中的村庄婚配场景 / A village wedding illustration from the trailer](docs/images/wedding.jpg)
 
-## Install
+在家庭菜单指定两名成年村民婚配，也可以离婚和复婚。婚后心情取决于双方好感，共用一间卧室也会影响心情。原版人物面板的**社交**栏会在配偶的关系行里显示 **♥ 配偶**。
 
-1. Install BepInEx 5 for Windows x64 Unity Mono.
-2. Extract the mod ZIP into the folder containing `Going Medieval.exe`. The plugin should be at `BepInEx/plugins/VillageGenerations/VillageGenerations.dll`.
-3. Start the game, open **Village Generations** on the main menu, and turn **Next settlement** on before loading or starting a settlement. Default is off.
+Arrange marriages between adults, divorce, or remarry through the Family menu. Wedding and shared-bedroom moods depend on affection. The original character panel's **Social** tab marks a spouse on their relationship row.
 
-When backing up or moving a modded save, keep the game's save files and the matching state under `BepInEx/config/VillageGenerations/`. The mod keys its state using the full save path.
+## 生育和成长 / Conception and childhood
 
-## Build from source
+已婚、未婚村民都可能自然受孕，由双方好感、年龄和其他条件决定资格。每天最多抽中一对，再按对应的已婚或未婚概率判定是否受孕。孕期有战斗减益，哺乳期会影响工速和食量，也可以暂停再次受孕。出生会写入村史，父母有喜悦效果。幼儿起初需要照护，长大些干活虽慢，经验却涨得更快。
 
-Use the .NET SDK and your local game and BepInEx installations.
+Both married and unmarried settlers can conceive if they meet the age and mutual affection requirements. Once per game day, at most one eligible pair is drawn before applying the corresponding chance. Pregnancy affects combat, nursing affects work and appetite, and births appear in the village history. Young children need care at first. Older children work more slowly but gain experience faster.
+
+## 家谱与年龄速度 / Family trees and aging
+
+![惠特利故事插画 / A story illustration from Whitley](docs/images/whitley.jpg)
+
+在家庭菜单打开家谱，查看已记录的父母、配偶、子女、子女的配偶和孙辈。点名字可切换人物，悬停显示最高技能、熟练度和职业志向。年龄可选正常、仅未成年四倍或全员四倍，季节长度照常。
+
+Open the family tree to browse recorded parents, spouses, children, children's spouses, and grandchildren. Click a name to change focus and hover to see skills, proficiency, and aspirations. Aging can run at normal speed or at four times the rate for minors or everyone. Season length stays the same.
+
+以上图片来自 B 站视频的剧情插画。 / Images are story illustrations from the Bilibili trailer.
+
+## v0.3.17 验证情况 / Verification
+
+原版社交栏配偶标记已在惠特利独立副本验证，离婚后会消失。家谱和四倍年龄已编译，家谱交互、跨年和存读档仍待实测。
+
+The spouse marker and its removal after divorce were verified in a copy of the Whitley save. The family tree and accelerated aging compile. In-game tree navigation, year rollover, and save/reload behavior remain unverified.
+
+## 从源码构建 / Build from source
 
 ```powershell
 dotnet build src/VillageGenerations.csproj -c Release -p:GameManagedDirectory="D:/Games/Going Medieval/Going Medieval_Data/Managed" -p:BepInExCoreDirectory="D:/Games/Going Medieval/BepInEx/core"
 ```
 
-The packaged plugin uses game assemblies from the local installation and does not redistribute them. See `THIRD_PARTY_NOTICES.md` for component information.
+[第三方组件 / Third-party notices](THIRD_PARTY_NOTICES.md)

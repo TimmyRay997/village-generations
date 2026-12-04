@@ -19,7 +19,7 @@ namespace VillageGenerations
     {
         public const string PluginGuid = "local.villagegenerations.goingmedieval";
         public const string PluginName = "Village Generations";
-        public const string PluginVersion = "0.3.16";
+        public const string PluginVersion = "0.3.17";
 
         internal static Plugin Instance;
         internal ConfigEntry<bool> EnabledSetting;
