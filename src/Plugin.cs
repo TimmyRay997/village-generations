@@ -91,6 +91,7 @@ namespace VillageGenerations
                 "Daily conception chance when parents are selected randomly without a designated spouse.");
 
             harmony = new Harmony(PluginGuid);
+            agingMode = Config.Bind("Family", "AgingMode", AgingMode.Normal, "Normal, ChildrenOnly, or Everyone. Calendar seasons retain their normal length.");
 #if REPRODUCTION_TEST
             InitializeReproductionTest();
 #else
@@ -101,7 +102,8 @@ namespace VillageGenerations
                 typeof(MainMenuInitializationPatch), typeof(WorldTimeTickPatch), typeof(PregnancyCombatPatch),
                 typeof(HumanoidDeathPatch), typeof(WorkerBanishPatch),
                 typeof(InfantJobSchedulerPatch), typeof(InfantJobStartPatch), typeof(ChildWorkExperiencePatch), typeof(ChildBirthdayPatch),
-                typeof(CoupleBedroomEffectPatch), typeof(CoupleRoleBedroomPatch), typeof(MissingMoodEffectNamePatch), typeof(MissingMoodTooltipPatch) })
+                typeof(CoupleBedroomEffectPatch), typeof(CoupleRoleBedroomPatch), typeof(MissingMoodEffectNamePatch), typeof(MissingMoodTooltipPatch),
+                typeof(WorkerSocialSpousePatch) })
             {
                 try { harmony.CreateClassProcessor(patch).Patch(); }
                 catch (Exception exception) { Logger.LogError("Could not apply " + patch.Name + ": " + exception); }
@@ -270,6 +272,7 @@ namespace VillageGenerations
             CompactInt("Maximum pregnancy age", MaximumFemalePregnancyAge, MinimumFemalePregnancyAge.Value, 100);
             CompactFloat("Minimum mutual affection", MinimumConceptionAffection, 5f, 0f, 100f, 1f);
             CompactInt("Population cap", PopulationCap, 1, 500);
+            DrawAgingMode();
             CompactFloat("Pregnancy weight increase", PregnancyWeightIncrease, 0.01f, 0f, 2f, 1f);
             if (GUILayout.Button("Restore defaults")) RestoreDefaultSettings();
             GUILayout.Label("Changes are saved to the BepInEx config file.");
@@ -282,20 +285,35 @@ namespace VillageGenerations
             if (!TryLoadState(out SaveState state, out _, out _)) return;
             object manager = FindSingletonOrSceneObject("NSMedieval.Manager.WorkerManager");
             if (manager == null) return;
-            foreach (object worker in GetWorkers(manager))
+            IList<object> workers = GetWorkers(manager);
+            foreach (object worker in workers)
             {
                 ParentCandidate candidate = MakeCandidate(worker);
                 if (candidate == null || candidate.Age < Math.Max(18, MinimumParentAge.Value)) continue;
-                string spouse = GetActiveSpouseId(state, candidate.Id);
-                MethodInfo getName = AccessTools.Method(worker.GetType(), "GetFullName");
-                string name = getName == null ? candidate.Id : Convert.ToString(getName.Invoke(worker, null));
                 familyMenuRows.Add(new FamilyMenuRow
                 {
                     Id = candidate.Id,
-                    Label = name + " #" + candidate.Id + " (" + candidate.Age + ")" +
-                        (String.IsNullOrEmpty(spouse) ? "" : "  Spouse: #" + spouse)
+                    Label = FormatFamilyWorker(worker, candidate, state, workers)
                 });
             }
+        }
+
+        private string FormatFamilyWorker(object worker, ParentCandidate candidate, SaveState state, IList<object> workers)
+        {
+            string label = GetFamilyDisplayName(worker, candidate.Id) + " (" + candidate.Age + ")";
+            string spouseId = state == null ? String.Empty : GetActiveSpouseId(state, candidate.Id);
+            if (String.IsNullOrEmpty(spouseId)) return label;
+
+            object spouse = FindWorkerById(workers, spouseId);
+            return label + "  ·  配偶：" + GetFamilyDisplayName(spouse, "#" + spouseId);
+        }
+
+        private static string GetFamilyDisplayName(object worker, string fallback)
+        {
+            if (worker == null) return fallback;
+            MethodInfo getName = AccessTools.Method(worker.GetType(), "GetFullName");
+            string name = Convert.ToString(getName?.Invoke(worker, null));
+            return String.IsNullOrWhiteSpace(name) ? fallback : name;
         }
 
         private void DrawCompactFamily()
@@ -305,6 +323,11 @@ namespace VillageGenerations
                 refreshFamilyRows = false;
                 RefreshCompactFamily();
             }
+            if (familyTreePerson != null)
+            {
+                DrawFamilyTree();
+                return;
+            }
             GUILayout.Label("A: " + selectedPartnerA + "    B: " + selectedPartnerB);
             foreach (FamilyMenuRow row in familyMenuRows)
             {
@@ -312,6 +335,7 @@ namespace VillageGenerations
                 GUILayout.Label(row.Label);
                 if (GUILayout.Button("A", GUILayout.Width(42))) selectedPartnerA = row.Id;
                 if (GUILayout.Button("B", GUILayout.Width(42))) selectedPartnerB = row.Id;
+                if (GUILayout.Button("家谱", GUILayout.Width(58))) RefreshFamilyTree(row.Id);
                 GUILayout.EndHorizontal();
             }
             GUILayout.BeginHorizontal();
@@ -461,8 +485,8 @@ namespace VillageGenerations
             CreateUiButton("Close", familyUiPanel.transform, font, new Vector2(510f, 12f), new Vector2(72f, 34f), delegate { familyUiPanel.SetActive(false); });
             selectedAUiText = CreateUiText("A: (none)", familyUiPanel.transform, font, new Vector2(18f, 56f), new Vector2(265f, 32f), 16, TextAnchor.MiddleLeft);
             selectedBUiText = CreateUiText("B: (none)", familyUiPanel.transform, font, new Vector2(300f, 56f), new Vector2(280f, 32f), 16, TextAnchor.MiddleLeft);
-            CreateUiButton("Wedding ceremony", familyUiPanel.transform, font, new Vector2(18f, 96f), new Vector2(250f, 40f), delegate { MarrySelectedWorkers(); });
-            CreateUiButton("Divorce A", familyUiPanel.transform, font, new Vector2(282f, 96f), new Vector2(140f, 40f), delegate { DivorceSelectedWorker(); });
+            CreateUiButton("Wedding ceremony", familyUiPanel.transform, font, new Vector2(18f, 96f), new Vector2(250f, 40f), delegate { MarrySelectedWorkers(); RefreshFamilyUi(); });
+            CreateUiButton("Divorce A", familyUiPanel.transform, font, new Vector2(282f, 96f), new Vector2(140f, 40f), delegate { DivorceSelectedWorker(); RefreshFamilyUi(); });
             CreateUiText("Choose A and B from the adult settler list below.", familyUiPanel.transform, font, new Vector2(18f, 145f), new Vector2(540f, 28f), 14, TextAnchor.MiddleLeft);
 
             GameObject viewportObject = new GameObject("WorkerViewport", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Mask));
@@ -490,6 +514,7 @@ namespace VillageGenerations
             for (int i = familyListContent.childCount - 1; i >= 0; i--) UnityEngine.Object.Destroy(familyListContent.GetChild(i).gameObject);
             object manager = FindSingletonOrSceneObject("NSMedieval.Manager.WorkerManager");
             IList<object> workers = manager == null ? new List<object>() : GetWorkers(manager);
+            TryLoadState(out SaveState state, out _, out _);
             float rowY = 4f;
             int rows = 0;
             Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
@@ -505,7 +530,10 @@ namespace VillageGenerations
                 Image rowImage = row.GetComponent<Image>();
                 rowImage.sprite = uiWhiteSprite;
                 rowImage.color = (rows++ % 2 == 0) ? new Color(0.19f, 0.19f, 0.19f, 0.9f) : new Color(0.14f, 0.14f, 0.14f, 0.9f);
-                CreateUiText(GetWorkerDisplayNameById(candidate.Id) + "  (" + candidate.Age + ")", row.transform, font, new Vector2(8f, 2f), new Vector2(400f, 34f), 15, TextAnchor.MiddleLeft);
+                Text label = CreateUiText(FormatFamilyWorker(worker, candidate, state, workers), row.transform, font, new Vector2(8f, 2f), new Vector2(426f, 34f), 15, TextAnchor.MiddleLeft);
+                label.resizeTextForBestFit = true;
+                label.resizeTextMinSize = 11;
+                label.resizeTextMaxSize = 15;
                 string workerId = candidate.Id;
                 CreateUiButton("A", row.transform, font, new Vector2(442f, 2f), new Vector2(48f, 34f), delegate { selectedPartnerA = workerId; RefreshFamilyUi(); });
                 CreateUiButton("B", row.transform, font, new Vector2(496f, 2f), new Vector2(48f, 34f), delegate { selectedPartnerB = workerId; RefreshFamilyUi(); });
@@ -729,6 +757,7 @@ namespace VillageGenerations
             if (workerManager == null) return;
 
             IList<object> workers = GetWorkers(workerManager);
+            UpdateAcceleratedAging(state, workers);
             ProcessDuePregnancies(state, statePath, workers);
 
             workers = GetWorkers(workerManager);
@@ -1218,6 +1247,7 @@ namespace VillageGenerations
             object manager = FindSingletonOrSceneObject("NSMedieval.Manager.WorkerManager");
             if (manager == null) return;
             IList<object> workers = GetWorkers(manager);
+            UpdateAcceleratedAging(state, workers);
             ApplyPregnancyWeights(state, workers);
             ApplyPregnancyCombatEffects(state, workers);
             ApplyRelationshipEffects(state, workers);
@@ -1254,6 +1284,7 @@ namespace VillageGenerations
 
         private int RestoreRecordedChildAge(NSMedieval.State.HumanoidInstance child, FamilyLink link, int age)
         {
+            if (runtimeState != null && runtimeState.Aging.ContainsKey(link.ChildId)) return age;
             var date = NSMedieval.WorldDate.Current;
             long? birth = link.BirthDay;
             if (!birth.HasValue && link.InfantCareUntilDay > 0)
@@ -1516,6 +1547,15 @@ namespace VillageGenerations
             return String.Empty;
         }
 
+        internal bool IsActiveSpouse(object worker, object other)
+        {
+            if (!GameplayEnabled || runtimeState == null || worker == null || other == null) return false;
+            string workerId = GetStableWorkerId(worker);
+            string otherId = GetStableWorkerId(other);
+            return !String.IsNullOrEmpty(workerId) && !String.IsNullOrEmpty(otherId) &&
+                String.Equals(GetActiveSpouseId(runtimeState, workerId), otherId, StringComparison.Ordinal);
+        }
+
         private bool HasRequiredMutualAffection(object first, object second)
         {
             float required = MinimumConceptionAffection == null ? 80f : MinimumConceptionAffection.Value;
@@ -1742,6 +1782,7 @@ namespace VillageGenerations
             if (state.HandledLosses == null) state.HandledLosses = new List<string>();
             if (state.MoodEvents == null) state.MoodEvents = new List<MoodEvent>();
             if (state.SleepOverlaps == null) state.SleepOverlaps = new List<SleepOverlap>();
+            if (state.Aging == null) state.Aging = new Dictionary<string, AgingRecord>();
             runtimeVillage = village;
             runtimeState = state;
             return true;
@@ -1749,6 +1790,8 @@ namespace VillageGenerations
 
         internal void ResetRuntimeState()
         {
+            familyTreePerson = null;
+            familyTreeRows.Clear();
             ClearFamilyVisuals();
 #if REPRODUCTION_TEST
             originalTestScales.Clear();
@@ -1850,6 +1893,7 @@ namespace VillageGenerations
             public List<string> HandledLosses = new List<string>();
             public List<MoodEvent> MoodEvents = new List<MoodEvent>();
             public List<SleepOverlap> SleepOverlaps = new List<SleepOverlap>();
+            public Dictionary<string, AgingRecord> Aging = new Dictionary<string, AgingRecord>();
         }
 
         [Serializable]
@@ -1922,6 +1966,29 @@ namespace VillageGenerations
         private void OnGUI() { if (Owner != null) Owner.DrawMainControls(); }
     }
 #endif
+
+    [HarmonyPatch]
+    internal static class WorkerSocialSpousePatch
+    {
+        private static MethodInfo getHumanoid;
+
+        private static MethodBase TargetMethod()
+        {
+            Type panel = AccessTools.TypeByName("NSMedieval.UI.WorkerSocialExtraPanel");
+            if (panel == null) return null;
+            getHumanoid = AccessTools.PropertyGetter(panel, "Humanoid");
+            return getHumanoid == null ? null : AccessTools.Method(panel, "GetAffectionEntryText",
+                new[] { typeof(NSMedieval.State.HumanoidInstance) });
+        }
+
+        private static void Postfix(object __instance, object __0, ref string __result)
+        {
+            Plugin plugin = Plugin.Instance;
+            if (plugin != null && plugin.GameplayEnabled && !String.IsNullOrEmpty(__result) &&
+                plugin.IsActiveSpouse(getHumanoid.Invoke(__instance, null), __0))
+                __result += "  ♥ 配偶";
+        }
+    }
 
     [HarmonyPatch(typeof(NSMedieval.State.HumanoidInstance), "OnChangeDate")]
     internal static class ChildBirthdayPatch

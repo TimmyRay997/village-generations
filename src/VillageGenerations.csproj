@@ -10,7 +10,7 @@
     <BepInExCoreDirectory Condition="'$(BepInExCoreDirectory)' == ''">../tools/references</BepInExCoreDirectory>
   </PropertyGroup>
   <ItemGroup Condition="'$(SettlementProbeOnly)' == 'true'">
-    <Compile Remove="Plugin.cs;RuntimeEffectRegistry.cs;ChildWorkExperience.cs;FamilyAppearance.cs;MissingMoodEffectNamePatch.cs" />
+    <Compile Remove="Plugin.cs;RuntimeEffectRegistry.cs;ChildWorkExperience.cs;FamilyAppearance.cs;MissingMoodEffectNamePatch.cs;FamilyTree.cs;AcceleratedAging.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(SettlementProbeOnly)' != 'true'">
     <Compile Remove="SettlementProbe.cs" />

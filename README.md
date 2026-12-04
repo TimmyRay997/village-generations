@@ -2,6 +2,8 @@
 
 A family and population mod for **Going Medieval v1.2.13**, Windows x64, Unity Mono, using **BepInEx 5**.
 
+[家谱和年龄速度开发预览 / Family tree and aging preview](docs/family-tree-preview.md)
+
 ## Features
 
 - **Natural conception.** Once per game day, the mod can draw an eligible pair and roll their conception chance. The defaults are 2% for spouses and 2.5% for unmarried pairs. Both must have at least 80 mutual affection by default. Default ages are 16–45 for mothers and 16–60 for fathers. The configurable minimum has a floor of 14. Gestation and population cap default to 30 days and 30 settlers.
