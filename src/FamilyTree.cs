@@ -25,7 +25,7 @@ namespace VillageGenerations
             if (String.IsNullOrEmpty(person) || !TryLoadState(out SaveState state, out _, out _)) return;
             object manager = FindSingletonOrSceneObject("NSMedieval.Manager.WorkerManager");
             if (manager == null) return;
-            IList<object> workers = GetWorkers(manager);
+            IList<object> workers = GetFamilyWorkers(manager);
             AddTreeRow("本人", person, workers);
             FamilyLink origin = state.FamilyLinks.Find(link => link.ChildId == person);
             if (origin != null)

@@ -19,7 +19,11 @@ namespace VillageGenerations
     {
         public const string PluginGuid = "local.villagegenerations.goingmedieval";
         public const string PluginName = "Village Generations";
-        public const string PluginVersion = "0.3.17";
+        public const string PluginVersion = "0.4.1";
+        private string previousGameDirectory;
+        private object failedStateVillage;
+        // Roughly 80% cumulative chance over 24 eligible daily rolls.
+        private const float DefaultConceptionChance = 0.065f;
 
         internal static Plugin Instance;
         internal ConfigEntry<bool> EnabledSetting;
@@ -66,8 +70,11 @@ namespace VillageGenerations
         private void Awake()
         {
             Instance = this;
+            archiveRoot = Path.Combine(Application.persistentDataPath, "VillageGenerations", "Backups");
+            previousGameDirectory = Config.Bind("Migration", "PreviousGameDirectory", "",
+                "Optional old installation containing BepInEx. Only for importing pre-0.4.1 saves. Clear after migration.").Value;
             EnabledSetting = Config.Bind("General", "Enabled", true, "Enable natural settler reproduction.");
-            DailyConceptionChance = Config.Bind("Reproduction", "DailyConceptionChance", 0.02f,
+            DailyConceptionChance = Config.Bind("Reproduction", "DailyConceptionChance", DefaultConceptionChance,
                 "Daily conception chance for a designated eligible spouse pair.");
             PreventConceptionWhileNursing = Config.Bind("Reproduction", "PreventConceptionWhileNursing", true,
                 "Prevent a mother from conceiving while a living child under two is in the settlement.");
@@ -87,7 +94,7 @@ namespace VillageGenerations
                 "Maximum number of settlers, including pregnancies already in progress.");
             PregnancyWeightIncrease = Config.Bind("Pregnancy", "WeightCoefficientIncrease", 0.15f,
                 "Amount added to the mother's weight coefficient during pregnancy; restored after birth.");
-            UnpairedDailyConceptionChance = Config.Bind("Reproduction", "UnpairedDailyConceptionChance", 0.025f,
+            UnpairedDailyConceptionChance = Config.Bind("Reproduction", "UnpairedDailyConceptionChance", DefaultConceptionChance,
                 "Daily conception chance when parents are selected randomly without a designated spouse.");
 
             harmony = new Harmony(PluginGuid);
@@ -95,19 +102,28 @@ namespace VillageGenerations
 #if REPRODUCTION_TEST
             InitializeReproductionTest();
 #else
-            var menuObject = new GameObject("Village Generations controls");
-            DontDestroyOnLoad(menuObject);
-            menuObject.AddComponent<VillageGenerationsMenu>().Owner = this;
-            foreach (Type patch in new[] { typeof(WorkerManagerLoadPatch), typeof(SaveSnapshotPatch),
+            gameVersion = Application.version;
+            autoEnable = Config.Bind("General", "AutoEnable", false, "Enable by default when loading a settlement, even if the menu is unavailable. Restart after editing.").Value;
+            hideControls = Config.Bind("General", "HideControls", false, "Hide mod UI for troubleshooting. Activation still uses AutoEnable.").Value;
+            RunFeature("Controls", StartControls);
+            menuDiagnosticDeadline = Time.realtimeSinceStartup + 20f;
+            Logger.LogInfo("Menu diagnostics started. Unity=" + Application.unityVersion +
+                ", application version=" + Application.version + ".");
+            foreach (Type patch in new[] { typeof(WorkerManagerLoadPatch), typeof(SaveSnapshotPatch), typeof(ManualSaveSnapshotPatch),
                 typeof(MainMenuInitializationPatch), typeof(WorldTimeTickPatch), typeof(PregnancyCombatPatch),
                 typeof(HumanoidDeathPatch), typeof(WorkerBanishPatch),
                 typeof(InfantJobSchedulerPatch), typeof(InfantJobStartPatch), typeof(ChildWorkExperiencePatch), typeof(ChildBirthdayPatch),
                 typeof(CoupleBedroomEffectPatch), typeof(CoupleRoleBedroomPatch), typeof(MissingMoodEffectNamePatch), typeof(MissingMoodTooltipPatch),
                 typeof(WorkerSocialSpousePatch) })
             {
-                try { harmony.CreateClassProcessor(patch).Patch(); }
-                catch (Exception exception) { Logger.LogError("Could not apply " + patch.Name + ": " + exception); }
+                RunFeature(patch.Name, () =>
+                {
+                    var methods = harmony.CreateClassProcessor(patch).Patch();
+                    if (methods == null || methods.Count == 0) throw new MissingMethodException(patch.Name);
+                    installedPatches++;
+                });
             }
+            ReportStartup();
 #endif
             Logger.LogInfo("Village Generations loaded. Settlers are created through the game's WorkerController.");
         }
@@ -140,6 +156,8 @@ namespace VillageGenerations
 #if REPRODUCTION_TEST
             PollTestCommand();
             PollTestChildAppearance();
+#else
+            if (hideControls) return;
 #endif
             bool controlHeld = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
             if (controlHeld && Input.GetKeyDown(KeyCode.F7)) ToggleFamilyUi();
@@ -150,12 +168,15 @@ namespace VillageGenerations
 #if !REPRODUCTION_TEST
         private bool compactSettingsOpen;
         private bool compactFamilyOpen;
-        private bool enableNextSettlement;
+        private bool enableNextSettlement => menuChoice ?? autoEnable;
         private bool settlementEnabled;
         private bool mainMenuWasVisible;
         private Behaviour homeView;
         private Type homeViewType;
-        private bool locatedFirstHome;
+        private float nextHomeLookup;
+        private float menuDiagnosticDeadline;
+        private bool reportedMenuDelay;
+        private bool reportedHomeButtonDraw;
         private float nextDayCheck;
         private readonly List<FamilyMenuRow> familyMenuRows = new List<FamilyMenuRow>();
         private bool refreshFamilyRows;
@@ -175,8 +196,10 @@ namespace VillageGenerations
 
         internal void CaptureSettlementChoice()
         {
-            settlementEnabled = settlementEnabled || enableNextSettlement;
-            enableNextSettlement = false;
+            if (!settlementLoaded) settlementEnabled = enableNextSettlement;
+            settlementLoaded = true;
+            settlementStatus = (settlementEnabled ? "开启" : "关闭") + (menuChoice.HasValue ? "（菜单）" : "（配置）");
+            ReportStartup();
             compactSettingsOpen = false;
             compactFamilyOpen = false;
             familyMenuRows.Clear();
@@ -186,19 +209,29 @@ namespace VillageGenerations
 
         internal void RegisterMainMenu(object view)
         {
-            if (!(view is Behaviour menu)) return;
+            if (hideControls || !(view is Behaviour menu) || homeView == menu) return;
             homeView = menu;
-            locatedFirstHome = true;
+            menuStatus = "已识别主菜单";
+            ReportStartup();
             Logger.LogInfo("Main menu registered for Village Generations controls.");
         }
 
         private bool IsHomeVisible()
         {
-            // Resolve the initial menu once if it started before this plugin was created.
-            if (!locatedFirstHome && homeView == null && Time.frameCount % 60 == 0)
+            // A menu can be recreated, or become active after its Start callback.
+            if (!settlementLoaded && (homeView == null || !homeView.isActiveAndEnabled) && Time.realtimeSinceStartup >= nextHomeLookup)
             {
+                nextHomeLookup = Time.realtimeSinceStartup + 1f;
                 homeViewType = homeViewType ?? AccessTools.TypeByName("NSMedieval.UI.MainMenuView");
-                if (homeViewType != null) RegisterMainMenu(UnityEngine.Object.FindObjectOfType(homeViewType));
+                if (homeViewType != null)
+                {
+                    foreach (UnityEngine.Object view in UnityEngine.Object.FindObjectsOfType(homeViewType))
+                    {
+                        if (!(view is Behaviour menu) || !menu.isActiveAndEnabled) continue;
+                        RegisterMainMenu(menu);
+                        break;
+                    }
+                }
             }
             return homeView != null && homeView.isActiveAndEnabled;
         }
@@ -210,23 +243,42 @@ namespace VillageGenerations
             bool onHome = IsHomeVisible();
             if (onHome && !mainMenuWasVisible)
             {
+                if (settlementLoaded) menuChoice = null;
+                settlementLoaded = false;
                 settlementEnabled = false;
-                ClearFamilyVisuals();
+                RunFeature("Clear visuals", ClearFamilyVisuals);
                 compactSettingsOpen = true;
                 compactFamilyOpen = false;
                 if (familyUiPanel != null) familyUiPanel.SetActive(false);
                 if (settingsUiPanel != null) settingsUiPanel.SetActive(false);
             }
             mainMenuWasVisible = onHome;
+            if (!reportedHomeButtonDraw && !reportedMenuDelay && Time.realtimeSinceStartup >= menuDiagnosticDeadline)
+            {
+                reportedMenuDelay = true;
+                menuStatus = "等待超过 20 秒，主菜单激活=" + onHome + "，类型已找到=" + (homeViewType != null || homeView != null);
+                ReportStartup();
+                Logger.LogWarning("Main-menu button has not reached a repaint after 20 seconds. " +
+                    "Menu type found=" + (homeViewType != null || homeView != null) +
+                    ", active menu=" + onHome + ", screen=" + Screen.width + "x" + Screen.height + ".");
+            }
         }
 
         internal void DrawMainControls()
         {
             if (Screen.width < 600 || Screen.height < 400) return;
-            bool onHome = mainMenuWasVisible;
+            bool onHome = !settlementLoaded;
             if (!onHome && !settlementEnabled) return;
             GUI.depth = -1000;
             if (GUI.Button(new Rect(20, 72, 185, 42), "Village Generations")) compactSettingsOpen = !compactSettingsOpen;
+            if (mainMenuWasVisible && !reportedHomeButtonDraw && Event.current.type == EventType.Repaint)
+            {
+                reportedHomeButtonDraw = true;
+                menuStatus = "主菜单按钮已执行绘制";
+                ReportStartup();
+                Logger.LogInfo("Main-menu button reached its first repaint. Screen=" +
+                    Screen.width + "x" + Screen.height + ".");
+            }
             if (!compactSettingsOpen) return;
             GUILayout.BeginArea(new Rect(20, 120, 470, Math.Min(Screen.height - 140, 650)), GUI.skin.box);
             GUILayout.BeginHorizontal(); GUILayout.Label("Village Generations settings");
@@ -238,11 +290,11 @@ namespace VillageGenerations
                 "Current settlement: " + (settlementEnabled ? "ON" : "OFF")));
             if (onHome && GUILayout.Button(enableNextSettlement ? "Turn OFF" : "Turn ON", GUILayout.Width(105)))
             {
-                enableNextSettlement = !enableNextSettlement;
+                menuChoice = !enableNextSettlement;
                 Logger.LogInfo("Next settlement: " + (enableNextSettlement ? "ON" : "OFF"));
             }
             GUILayout.EndHorizontal();
-            GUILayout.Label(onHome ? "Choose before starting or loading a settlement. Default is OFF." :
+            GUILayout.Label(onHome ? "Choose before loading. Config default: " + (autoEnable ? "ON" : "OFF") :
                 "Change activation from the main menu before loading a settlement.");
             if (!onHome && settlementEnabled)
             {
@@ -259,7 +311,7 @@ namespace VillageGenerations
                     return;
                 }
             }
-            GUILayout.Label("每天最多从符合条件的组合中抽中一对。\n以下是抽中后受孕的概率。");
+            GUILayout.Label("已婚：每对符合条件的夫妻每天独立检定。\n全村无有效婚姻时：随机配对检定，每名村民每天最多参与一次。");
             CompactFloat("已婚受孕概率（%）", DailyConceptionChance, 0.005f, 0f, 1f, 100f);
             CompactFloat("未婚受孕概率（%）", UnpairedDailyConceptionChance, 0.005f, 0f, 1f, 100f);
             bool preventWhileNursing = GUILayout.Toggle(PreventConceptionWhileNursing.Value, "哺乳期不怀孕（最小的孩子未满 2 岁）");
@@ -285,7 +337,7 @@ namespace VillageGenerations
             if (!TryLoadState(out SaveState state, out _, out _)) return;
             object manager = FindSingletonOrSceneObject("NSMedieval.Manager.WorkerManager");
             if (manager == null) return;
-            IList<object> workers = GetWorkers(manager);
+            IList<object> workers = GetFamilyWorkers(manager);
             foreach (object worker in workers)
             {
                 ParentCandidate candidate = MakeCandidate(worker);
@@ -513,7 +565,7 @@ namespace VillageGenerations
             if (selectedBUiText != null) selectedBUiText.text = "B: " + GetWorkerDisplayNameById(selectedPartnerB);
             for (int i = familyListContent.childCount - 1; i >= 0; i--) UnityEngine.Object.Destroy(familyListContent.GetChild(i).gameObject);
             object manager = FindSingletonOrSceneObject("NSMedieval.Manager.WorkerManager");
-            IList<object> workers = manager == null ? new List<object>() : GetWorkers(manager);
+            IList<object> workers = manager == null ? new List<object>() : GetFamilyWorkers(manager);
             TryLoadState(out SaveState state, out _, out _);
             float rowY = 4f;
             int rows = 0;
@@ -560,7 +612,7 @@ namespace VillageGenerations
             AddFloatUiSetting("Minimum mutual affection", "affection", MinimumConceptionAffection, 5f, false, 0f, 100f, font, ref y);
             AddIntUiSetting("Population cap", "population", PopulationCap, 1, 1, 500, font, ref y);
             AddFloatUiSetting("Pregnancy weight increase", "weight", PregnancyWeightIncrease, 0.01f, false, 0f, 2f, font, ref y);
-            CreateUiText("每天最多从符合条件的组合中抽中一对。以下是抽中后受孕的概率。", settingsUiPanel.transform, font, new Vector2(18f, 558f), new Vector2(550f, 28f), 14, TextAnchor.MiddleLeft);
+            CreateUiText("已婚夫妻每天独立检定。无婚姻时随机配对，每人每天最多参与一次。", settingsUiPanel.transform, font, new Vector2(18f, 558f), new Vector2(550f, 28f), 14, TextAnchor.MiddleLeft);
             CreateUiButton("Restore defaults", settingsUiPanel.transform, font, new Vector2(18f, 590f), new Vector2(250f, 42f), delegate { RestoreDefaultSettings(); RefreshSettingsUi(); });
             CreateUiText("Settings apply immediately and are saved.", settingsUiPanel.transform, font, new Vector2(285f, 590f), new Vector2(275f, 42f), 14, TextAnchor.MiddleLeft);
             RefreshSettingsUi();
@@ -618,6 +670,10 @@ namespace VillageGenerations
 
         private void OnDestroy()
         {
+#if !REPRODUCTION_TEST
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded -= OnControlsSceneLoaded;
+            if (controlsHost != null) Destroy(controlsHost);
+#endif
             ClearFamilyVisuals();
             Canvas.willRenderCanvases -= InitializeUiFromRenderedMenu;
             if (harmony != null) harmony.UnpatchSelf();
@@ -633,8 +689,8 @@ namespace VillageGenerations
 
         private void RestoreDefaultSettings()
         {
-            SetConfigValue(DailyConceptionChance, 0.02f);
-            SetConfigValue(UnpairedDailyConceptionChance, 0.025f);
+            SetConfigValue(DailyConceptionChance, DefaultConceptionChance);
+            SetConfigValue(UnpairedDailyConceptionChance, DefaultConceptionChance);
             SetConfigValue(GestationDays, 30);
             SetConfigValue(PreventConceptionWhileNursing, true);
             SetConfigValue(MinimumParentAge, 16);
@@ -682,6 +738,7 @@ namespace VillageGenerations
             float secondAffection = GetAffectionTowards(second, first);
             LogMarriage(first, firstAffection, GetWorkerDisplayNameById(selectedPartnerB));
             LogMarriage(second, secondAffection, GetWorkerDisplayNameById(selectedPartnerA));
+            RecordMarriageAfterBirth(state, first, second);
             int marriageDay = GetCurrentGameDay(state.LastProcessedDay);
             ApplyMarriageMood(state, first, selectedPartnerA, firstAffection, marriageDay);
             ApplyMarriageMood(state, second, selectedPartnerB, secondAffection, marriageDay);
@@ -757,18 +814,18 @@ namespace VillageGenerations
             if (workerManager == null) return;
 
             IList<object> workers = GetWorkers(workerManager);
-            UpdateAcceleratedAging(state, workers);
+            RunFeature("UpdateAcceleratedAging", () => UpdateAcceleratedAging(state, workers));
             ProcessDuePregnancies(state, statePath, workers);
 
             workers = GetWorkers(workerManager);
             RefreshPregnantIds(state);
-            ApplyPregnancyWeights(state, workers);
-            ApplyPregnancyCombatEffects(state, workers);
-            ApplyRelationshipEffects(state, workers);
+            RunFeature("ApplyPregnancyWeights", () => ApplyPregnancyWeights(state, workers));
+            RunFeature("ApplyPregnancyCombatEffects", () => ApplyPregnancyCombatEffects(state, workers));
+            RunFeature("ApplyRelationshipEffects", () => ApplyRelationshipEffects(state, workers));
 #if !REPRODUCTION_TEST
-            UpdateFamilyVisuals(state, workers);
+            RunFeature("Family visuals", () => UpdateFamilyVisuals(state, workers));
 #endif
-            ApplyMoodEvents(state, workers, (int)Math.Min(day, int.MaxValue));
+            RunFeature("Mood events", () => ApplyMoodEvents(state, workers, (int)Math.Min(day, int.MaxValue)));
             SaveStateFile(statePath, state);
             int populationIncludingPregnancies = workers.Count + CountPendingPregnancies(state);
             if (populationIncludingPregnancies >= PopulationCap.Value) return;
@@ -792,6 +849,7 @@ namespace VillageGenerations
 
             if (eligibleFemales.Count == 0 || eligibleMales.Count == 0) return;
             List<ParentPair> compatiblePairs = new List<ParentPair>();
+            bool onlySpouses = state.Relationships.Exists(relationship => !relationship.Ended);
             foreach (ParentCandidate candidate in eligibleFemales)
             {
                 string candidateSpouseId = GetActiveSpouseId(state, candidate.Id);
@@ -801,25 +859,52 @@ namespace VillageGenerations
                     {
                         if (!String.Equals(male.Id, candidateSpouseId, StringComparison.Ordinal)) continue;
                         if (HasRequiredMutualAffection(FindWorkerById(workers, candidate.Id), FindWorkerById(workers, male.Id)))
-                            compatiblePairs.Add(new ParentPair { Mother = candidate, Father = male, DesignatedSpouse = true });
+                            compatiblePairs.Add(new ParentPair { Mother = candidate, Father = male });
                         break;
                     }
                     continue;
                 }
 
+                if (onlySpouses) continue;
                 foreach (ParentCandidate male in eligibleMales)
                 {
                     if (!String.IsNullOrEmpty(GetActiveSpouseId(state, male.Id))) continue;
                     if (HasRequiredMutualAffection(FindWorkerById(workers, candidate.Id), FindWorkerById(workers, male.Id)))
-                        compatiblePairs.Add(new ParentPair { Mother = candidate, Father = male, DesignatedSpouse = false });
+                        compatiblePairs.Add(new ParentPair { Mother = candidate, Father = male });
                 }
             }
             if (compatiblePairs.Count == 0) return;
-            ParentPair selectedPair = compatiblePairs[Random.Next(compatiblePairs.Count)];
-            ParentCandidate mother = selectedPair.Mother;
-            ParentCandidate father = selectedPair.Father;
-            float conceptionChance = ClampChance(selectedPair.DesignatedSpouse ? DailyConceptionChance.Value : UnpairedDailyConceptionChance.Value);
-            if (Random.NextDouble() >= conceptionChance) return;
+            float conceptionChance = ClampChance(onlySpouses ? DailyConceptionChance.Value : UnpairedDailyConceptionChance.Value);
+            int remainingSlots = PopulationCap.Value - populationIncludingPregnancies;
+            int slotsBeforeRolls = remainingSlots;
+            var pairedToday = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < compatiblePairs.Count && remainingSlots > 0; i++)
+            {
+                // Visit each edge at most once in random order. Removing both endpoints
+                // after a draw is equivalent to skipping all later edges that touch them.
+                int index = Random.Next(i, compatiblePairs.Count);
+                ParentPair pair = compatiblePairs[index];
+                compatiblePairs[index] = compatiblePairs[i];
+                if (!onlySpouses)
+                {
+                    if (pairedToday.Contains(pair.Mother.Id) || pairedToday.Contains(pair.Father.Id)) continue;
+                    pairedToday.Add(pair.Mother.Id);
+                    pairedToday.Add(pair.Father.Id);
+                }
+                if (Random.NextDouble() >= conceptionChance) continue;
+                RecordPregnancy(state, workers, pair, day);
+                remainingSlots--;
+            }
+            if (remainingSlots == slotsBeforeRolls) return;
+            SaveStateFile(statePath, state);
+            RunFeature("ApplyPregnancyWeights", () => ApplyPregnancyWeights(state, workers));
+            RunFeature("ApplyPregnancyCombatEffects", () => ApplyPregnancyCombatEffects(state, workers));
+        }
+
+        private void RecordPregnancy(SaveState state, IList<object> workers, ParentPair pair, long day)
+        {
+            ParentCandidate mother = pair.Mother;
+            ParentCandidate father = pair.Father;
             Pregnancy newPregnancy = new Pregnancy
             {
                 MotherId = mother.Id,
@@ -838,9 +923,6 @@ namespace VillageGenerations
             newPregnancy.InheritedHairColor = ChooseParentColor(workers, newPregnancy, "Hair");
             state.Pregnancies.Add(newPregnancy);
             pregnantIds.Add(mother.Id);
-            SaveStateFile(statePath, state);
-            ApplyPregnancyWeights(state, workers);
-            ApplyPregnancyCombatEffects(state, workers);
             Logger.LogInfo("A new pregnancy was recorded; due on in-game day " + newPregnancy.DueDay + ".");
         }
 
@@ -1075,8 +1157,15 @@ namespace VillageGenerations
             bool newLink = AddFamilyLink(state, pregnancy.MotherId, pregnancy.FatherId, pregnancy.ChildId);
             var child = FindWorkerById(workers, pregnancy.ChildId) as NSMedieval.State.HumanoidInstance;
             string childName = GetBirthParentName(null, pregnancy.ChildId, workers);
+            bool canSuggestMarriage = newLink && pregnancy.MotherId != pregnancy.FatherId &&
+                !String.IsNullOrEmpty(pregnancy.FatherId) &&
+                !state.HandledLosses.Contains(pregnancy.MotherId) && !state.HandledLosses.Contains(pregnancy.FatherId) &&
+                String.IsNullOrEmpty(GetActiveSpouseId(state, pregnancy.MotherId)) &&
+                String.IsNullOrEmpty(GetActiveSpouseId(state, pregnancy.FatherId));
             if (newLink)
             {
+                if (canSuggestMarriage)
+                    state.FamilyLinks[state.FamilyLinks.Count - 1].AwaitingParentsMarriage = true;
                 RewardParentsMarriageAffection(state, pregnancy, workers);
                 RecordVillageBirth(childName, pregnancy, workers);
             }
@@ -1092,6 +1181,8 @@ namespace VillageGenerations
                     SeedParentChildAffection(child, parent);
                 }
                 WriteBirthLifeEvent(parent, "孩子「" + childName + "」出生了。");
+                if (canSuggestMarriage)
+                    WriteBirthLifeEvent(parent, "孩子平安出生，亲友送来祝福。两位父母尚未婚配，要不要在家庭菜单为他们安排婚礼？");
                 try
                 {
                     StartWorkerEffect(parent, "VG_ChildBornJoy");
@@ -1103,6 +1194,22 @@ namespace VillageGenerations
                     Logger.LogWarning("Could not apply birth joy for parent " + parentId + ": " + exception.GetBaseException().Message);
                 }
             }
+        }
+
+        private void RecordMarriageAfterBirth(SaveState state, object first, object second)
+        {
+            bool hasSharedChildBeforeMarriage = false;
+            foreach (FamilyLink link in state.FamilyLinks)
+            {
+                if (!link.AwaitingParentsMarriage || !link.ParentIds.Contains(selectedPartnerA) ||
+                    !link.ParentIds.Contains(selectedPartnerB)) continue;
+                link.AwaitingParentsMarriage = false;
+                hasSharedChildBeforeMarriage = true;
+            }
+            if (!hasSharedChildBeforeMarriage) return;
+            const string entry = "孩子出生后，两位父母举行了婚礼。亲友前来祝福，愿他们一家平安。";
+            WriteBirthLifeEvent(first, entry);
+            WriteBirthLifeEvent(second, entry);
         }
 
         private void RewardParentsMarriageAffection(SaveState state, Pregnancy pregnancy, IList<object> workers)
@@ -1247,16 +1354,20 @@ namespace VillageGenerations
             object manager = FindSingletonOrSceneObject("NSMedieval.Manager.WorkerManager");
             if (manager == null) return;
             IList<object> workers = GetWorkers(manager);
-            UpdateAcceleratedAging(state, workers);
-            ApplyPregnancyWeights(state, workers);
-            ApplyPregnancyCombatEffects(state, workers);
-            ApplyRelationshipEffects(state, workers);
+            RunFeature("UpdateAcceleratedAging", () => UpdateAcceleratedAging(state, workers));
+            RunFeature("ApplyPregnancyWeights", () => ApplyPregnancyWeights(state, workers));
+            RunFeature("ApplyPregnancyCombatEffects", () => ApplyPregnancyCombatEffects(state, workers));
+            RunFeature("ApplyRelationshipEffects", () => ApplyRelationshipEffects(state, workers));
 #if !REPRODUCTION_TEST
-            UpdateFamilyVisuals(state, workers);
+            RunFeature("Family visuals", () => UpdateFamilyVisuals(state, workers));
 #endif
-            RecoverLegacyDivorceMood(state, workers);
-            ApplyMoodEvents(state, workers, GetCurrentGameDay(state.LastProcessedDay));
+            RunFeature("Divorce recovery", () => RecoverLegacyDivorceMood(state, workers));
+            RunFeature("Mood events", () => ApplyMoodEvents(state, workers, GetCurrentGameDay(state.LastProcessedDay)));
             SaveStateFile(statePath, state);
+            settlementStatus += "，村民 " + workers.Count + "，亲子记录 " + state.FamilyLinks.Count +
+                "，孕期记录 " + state.Pregnancies.Count;
+            Logger.LogInfo("Family state loaded: " + Path.GetFileName(savePath) + " | " + settlementStatus);
+            ReportStartup();
         }
 
         private static int GetCurrentGameDay(int fallback)
@@ -1702,6 +1813,18 @@ namespace VillageGenerations
             return new ParentCandidate { Id = id, Age = Convert.ToInt32(age.GetValue(info)), BodyType = Convert.ToString(bodyType), LastName = lastName, WeightCoefficient = weightCoefficient, HasWeightCoefficient = hasWeightCoefficient };
         }
 
+        private IList<object> GetFamilyWorkers(object workerManager)
+        {
+            IList<object> workers = GetWorkers(workerManager);
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (object worker in workers) ids.Add(GetStableWorkerId(worker));
+            var everywhere = NSMedieval.Manager.WorkerManager.WorkersEverywhere;
+            if (everywhere != null)
+                foreach (var worker in everywhere)
+                    if (worker != null && ids.Add(GetStableWorkerId(worker))) workers.Add(worker);
+            return workers;
+        }
+
         private IList<object> GetWorkers(object workerManager)
         {
             List<object> result = new List<object>();
@@ -1761,6 +1884,7 @@ namespace VillageGenerations
             if (!IsReproductionTestSave(savePath)) return false;
 #endif
 
+            if (ReferenceEquals(failedStateVillage, village)) return false;
             statePath = GetStatePath(savePath);
             if (ReferenceEquals(runtimeVillage, village) && runtimeState != null)
             {
@@ -1769,11 +1893,19 @@ namespace VillageGenerations
             }
             try
             {
-                if (File.Exists(statePath)) state = JsonConvert.DeserializeObject<SaveState>(File.ReadAllText(statePath));
+                if (!File.Exists(statePath)) RestoreFamily(savePath, statePath);
+                if (File.Exists(statePath))
+                {
+                    string json = File.ReadAllText(statePath);
+                    state = ParseFamily(json);
+                    ArchiveFamily(savePath, statePath, json);
+                }
             }
             catch (Exception exception)
             {
-                Logger.LogWarning("Could not read the reproduction state for this save: " + exception.Message);
+                failedStateVillage = village;
+                Logger.LogError("Family state unavailable. Family writes suspended for this settlement: " + exception.Message);
+                return false;
             }
             if (state == null) state = new SaveState();
             if (state.Pregnancies == null) state.Pregnancies = new List<Pregnancy>();
@@ -1792,12 +1924,13 @@ namespace VillageGenerations
         {
             familyTreePerson = null;
             familyTreeRows.Clear();
-            ClearFamilyVisuals();
+            RunFeature("Clear visuals", ClearFamilyVisuals);
 #if REPRODUCTION_TEST
             originalTestScales.Clear();
             testBellyObjects.Clear();
             testSceneReady = false;
 #endif
+            failedStateVillage = null;
             runtimeState = null;
             infantsInCare.Clear();
             childApprentices.Clear();
@@ -1815,8 +1948,14 @@ namespace VillageGenerations
 #if REPRODUCTION_TEST
             if (!IsReproductionTestSave(savePath)) return;
 #endif
-            WriteStateSnapshot(GetStatePath(savePath), runtimeState);
-            Logger.LogInfo("Reproduction snapshot saved for " + Path.GetFileName(savePath));
+            if (ReferenceEquals(failedStateVillage, village)) return;
+            WriteStateSnapshot(savePath, runtimeState);
+        }
+
+        internal void SnapshotManualSave(string path)
+        {
+            if (!GameplayEnabled || runtimeState == null || String.IsNullOrEmpty(path) || !File.Exists(path)) return;
+            SnapshotSavedVillage(runtimeVillage, path);
         }
 
         private static string GetStatePath(string savePath)
@@ -1835,19 +1974,23 @@ namespace VillageGenerations
             runtimeState = state;
         }
 
-        private void WriteStateSnapshot(string path, SaveState state)
+        private void WriteStateSnapshot(string savePath, SaveState state)
         {
             try
             {
+                string path = GetStatePath(savePath);
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 string temporaryPath = path + ".tmp";
-                File.WriteAllText(temporaryPath, JsonConvert.SerializeObject(state, Formatting.Indented));
+                string json = JsonConvert.SerializeObject(state, Formatting.Indented);
+                File.WriteAllText(temporaryPath, json);
                 if (File.Exists(path))
                 {
                     try { File.Replace(temporaryPath, path, null); }
                     catch { File.Copy(temporaryPath, path, true); File.Delete(temporaryPath); }
                 }
                 else File.Move(temporaryPath, path);
+                Logger.LogInfo("Reproduction snapshot saved for " + Path.GetFileName(savePath));
+                ArchiveFamily(savePath, path, json);
             }
             catch (Exception exception)
             {
@@ -1879,7 +2022,6 @@ namespace VillageGenerations
         {
             public ParentCandidate Mother;
             public ParentCandidate Father;
-            public bool DesignatedSpouse;
         }
 
         [Serializable]
@@ -1941,6 +2083,7 @@ namespace VillageGenerations
             public List<string> ParentIds = new List<string>();
             public long? BirthDay;
             public long InfantCareUntilDay;
+            public bool AwaitingParentsMarriage;
             public Dictionary<NSMedieval.StatsSystem.SkillType, float> SkillPractice;
         }
 
@@ -1963,7 +2106,7 @@ namespace VillageGenerations
             if (Owner == null) return;
             Owner.UpdateMenuState();
         }
-        private void OnGUI() { if (Owner != null) Owner.DrawMainControls(); }
+        private void OnGUI() { if (Owner != null) Owner.RenderControls(); }
     }
 #endif
 
@@ -2111,6 +2254,24 @@ namespace VillageGenerations
                 Plugin.Instance?.SnapshotSavedVillage(__instance, path);
             }
             catch (Exception exception) { Plugin.Instance?.LogPatchError("Reproduction snapshot failed: " + exception); }
+        }
+    }
+
+    [HarmonyPatch]
+    internal static class ManualSaveSnapshotPatch
+    {
+        private static MethodBase TargetMethod() =>
+            AccessTools.Method("NSMedieval.GlobalSaveController:SaveCurrentVillage", new[] { typeof(string) });
+
+        private static void Postfix(object __result)
+        {
+            if (__result == null) return;
+            try
+            {
+                string path = Convert.ToString(AccessTools.Property(__result.GetType(), "FilePath")?.GetValue(__result));
+                Plugin.Instance?.SnapshotManualSave(path);
+            }
+            catch (Exception exception) { Plugin.Instance?.LogPatchError("Manual save snapshot failed: " + exception); }
         }
     }
 
