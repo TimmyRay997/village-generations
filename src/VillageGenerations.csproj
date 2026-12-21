@@ -1,23 +1,23 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <DefineConstants>$(DefineConstants);TREE_PREVIEW;VG_NEXT;VG_WARDROBE</DefineConstants>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
     <TargetFramework>netstandard2.1</TargetFramework>
     <LangVersion>7.3</LangVersion>
     <AssemblyName>VillageGenerations</AssemblyName>
     <RootNamespace>VillageGenerations</RootNamespace>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <OutputPath>../artifacts/</OutputPath>
-    <GameManagedDirectory Condition="'$(GameManagedDirectory)' == ''">E:/MyDownloads/Going.Medieval.v1.2.13/Going.Medieval.v1.2.13/game/Going Medieval_Data/Managed</GameManagedDirectory>
-    <BepInExCoreDirectory Condition="'$(BepInExCoreDirectory)' == ''">../tools/references</BepInExCoreDirectory>
+    <GameManagedDirectory Condition="'$(GameManagedDirectory)' == ''">$(GameDirectory)/Going Medieval_Data/Managed</GameManagedDirectory>
+    <BepInExCoreDirectory Condition="'$(BepInExCoreDirectory)' == ''">$(GameDirectory)/BepInEx/core</BepInExCoreDirectory>
   </PropertyGroup>
-  <ItemGroup Condition="'$(SettlementProbeOnly)' == 'true'">
-    <Compile Remove="Plugin.cs;FamilyMigration.cs;RuntimeEffectRegistry.cs;ChildWorkExperience.cs;FamilyAppearance.cs;MissingMoodEffectNamePatch.cs;FamilyTree.cs;AcceleratedAging.cs;Startup.cs" />
+  <ItemGroup>
+    <Reference Include="UnityEngine.AnimationModule">
+      <HintPath>$(GameManagedDirectory)/UnityEngine.AnimationModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
-  <ItemGroup Condition="'$(SettlementProbeOnly)' != 'true'">
-    <Compile Remove="SettlementProbe.cs" />
-  </ItemGroup>
-  <PropertyGroup Condition="'$(ReproductionTestOnly)' == 'true'">
-    <DefineConstants>$(DefineConstants);REPRODUCTION_TEST</DefineConstants>
-  </PropertyGroup>
   <ItemGroup>
     <Reference Include="Newtonsoft.Json">
       <HintPath>$(GameManagedDirectory)/Newtonsoft.Json.dll</HintPath>
@@ -68,4 +68,8 @@
       <Private>false</Private>
     </Reference>
   </ItemGroup>
+  <Target Name="CheckLocalReferences" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(GameManagedDirectory)/Assembly-CSharp.dll')" Text="Pass -p:GameDirectory=... pointing to the folder containing Going Medieval.exe, or specify GameManagedDirectory and BepInExCoreDirectory." />
+    <Error Condition="!Exists('$(BepInExCoreDirectory)/BepInEx.dll')" Text="Install BepInEx 5 in that game directory, or set BepInExCoreDirectory to the core directory." />
+  </Target>
 </Project>

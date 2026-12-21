@@ -24,11 +24,13 @@ namespace VillageGenerations
         {
             spouse = null;
             room = worker == null ? null : worker.Room;
-            if (!GameplayEnabled || room == null || room.HasDisposed || !room.HasRoofs ||
+            // A covered room under another floor can be a valid bedroom with HasRoofs=false.
+            if (!GameplayEnabled || room == null || room.HasDisposed ||
+                !ReferenceEquals(room.RoomType,RoomTypeRepository.Instance?.SharedBedroomType) ||
                 !TryLoadState(out SaveState state, out _, out _)) return false;
             string spouseId = GetActiveSpouseId(state, GetStableWorkerId(worker));
             if (String.IsNullOrEmpty(spouseId)) return false;
-            object manager = FindSingletonOrSceneObject("NSMedieval.Manager.WorkerManager");
+            object manager = NSMedieval.Manager.WorkerManager.Instance;
             spouse = manager == null ? null : FindWorkerById(GetWorkers(manager), spouseId) as HumanoidInstance;
             return spouse != null && IsExclusiveCoupleBedroom(room, worker, spouse);
         }
@@ -43,7 +45,7 @@ namespace VillageGenerations
             if (bedroomType == null) return null;
             foreach (Room room in detection.IterateRoomsOfType(bedroomType))
             {
-                if (room == null || room.HasDisposed || !room.HasRoofs || room.OwnershipByWorker.Count != 2 ||
+                if (room == null || room.HasDisposed || room.OwnershipByWorker.Count != 2 ||
                     !room.OwnershipByWorker.ContainsKey(worker)) continue;
                 foreach (HumanoidInstance owner in room.OwnershipByWorker.Keys)
                     if (GetStableWorkerId(owner) == spouseId && IsExclusiveCoupleBedroom(room, worker, owner)) return room;
@@ -87,22 +89,23 @@ namespace VillageGenerations
             state.SleepOverlaps.Add(new SleepOverlap { WorkerId = spouseId, SpouseId = workerId, RoomCenter = room.Center.ToString(), TimeMinutes = now });
         }
 
-        internal void ApplyCoupleBedroomSleep(BaseSleepGoalHumanoid goal, HumanoidInstance worker)
+        internal bool SleptInOwnCoupleBed(BaseSleepGoalHumanoid goal, HumanoidInstance worker,
+            out HumanoidInstance spouse, out Room room)
         {
-            if (!TryGetCoupleBedroom(worker, out HumanoidInstance spouse, out Room room)) return;
+            if (!TryGetCoupleBedroom(worker, out spouse, out room)) return false;
             var date = WorldDate.Current;
             var workerBase = WorkerBaseRepository.Instance?.BaseWorker;
-            if (date == null || workerBase == null || goal.TotalTickingTime < workerBase.MinSleepEffectorTime * date.MinutesInHour) return;
+            if (date == null || workerBase == null || goal.TotalTickingTime < workerBase.MinSleepEffectorTime * date.MinutesInHour) return false;
             var sleepTarget = goal.GetTarget(TargetIndex.A);
+            if (!sleepTarget.IsInitialized) return false;
             var sleptBed = sleepTarget.GetObjectAs<BedComponentInstance>();
-            if (!sleepTarget.IsInitialized || sleptBed?.OwnerBuilding?.BuildingOwnershipInfo?.Owner != worker) return;
-            var repository = RoomTypeRepository.Instance;
-            if (repository == null || !ReferenceEquals(room.RoomType, repository.SharedBedroomType)) return;
-            var sharedEffects = room.RoomType.GetSleepEffectors(room.Impressiveness);
-            var privateEffects = repository.SingleBedroomType?.GetSleepEffectors(room.Impressiveness);
-            if (sharedEffects == null || privateEffects == null) return;
-            foreach (string effect in sharedEffects) EndWorkerEffect(worker, effect);
-            foreach (string effect in privateEffects) StartWorkerEffect(worker, effect);
+            return sleptBed?.OwnerBuilding?.BuildingOwnershipInfo?.Owner == worker;
+        }
+
+        internal void ApplyCoupleBedroomSleep(BaseSleepGoalHumanoid goal, HumanoidInstance worker)
+        {
+            if (!SleptInOwnCoupleBed(goal,worker,out HumanoidInstance spouse,out Room room)) return;
+            var date = WorldDate.Current;
 
             // The game applies sleep effects before firing WakeUp, so record overlap here.
             RecordCoupleSleepOverlap(worker.Stats);
@@ -126,6 +129,51 @@ namespace VillageGenerations
     [HarmonyPatch(typeof(BaseSleepGoalHumanoid), "HandleHumanoidEffectors")]
     internal static class CoupleBedroomEffectPatch
     {
+        // EndEffector refuses to remove a freshly started native effect. Choose the
+        // right list before the original StartEffectors call to avoid double moods.
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var getEffects=AccessTools.Method(typeof(RoomType),nameof(RoomType.GetSleepEffectors),
+                new[] {typeof(RoomImpressivenessSettings.Setting)});
+            var choose=AccessTools.Method(typeof(CoupleBedroomEffectPatch),nameof(SleepEffects));
+            int replaced=0;
+            foreach (var instruction in instructions)
+            {
+                if (instruction.Calls(getEffects))
+                {
+                    // Reuse the instruction so incoming branches still land before both arguments.
+                    instruction.opcode=OpCodes.Ldarg_0;
+                    instruction.operand=null;
+                    yield return instruction;
+                    yield return new CodeInstruction(OpCodes.Ldarg_1);
+                    yield return new CodeInstruction(OpCodes.Call,choose);
+                    replaced++;
+                    continue;
+                }
+                yield return instruction;
+            }
+            if(replaced!=1) throw new InvalidOperationException("Unexpected number of room sleep lookups: "+replaced);
+        }
+
+        private static List<string> SleepEffects(RoomType type, RoomImpressivenessSettings.Setting quality,
+            BaseSleepGoalHumanoid goal, HumanoidInstance worker)
+        {
+            var plugin=Plugin.Instance;
+            try
+            {
+                var repository=RoomTypeRepository.Instance;
+                if(plugin!=null && plugin.GameplayEnabled && repository!=null &&
+                    ReferenceEquals(type,repository.SharedBedroomType) &&
+                    plugin.SleptInOwnCoupleBed(goal,worker,out _,out _))
+                {
+                    var effects=repository.SingleBedroomType?.GetSleepEffectors(quality);
+                    if(effects!=null && effects.Count>0) return effects;
+                }
+            }
+            catch(Exception ex) {plugin?.LogPatchError("Couple sleep lookup failed: "+ex);}
+            return type.GetSleepEffectors(quality);
+        }
+
         private static void Postfix(BaseSleepGoalHumanoid __instance, HumanoidInstance __0)
         {
             try { Plugin.Instance?.ApplyCoupleBedroomSleep(__instance, __0); }
@@ -160,4 +208,3 @@ namespace VillageGenerations
     }
 
 }
-

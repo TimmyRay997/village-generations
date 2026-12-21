@@ -12,26 +12,38 @@ namespace VillageGenerations
 {
     public sealed partial class Plugin
     {
+#if !VG_WARDROBE
         private sealed class PregnancyMesh
         {
             public SkinnedMeshRenderer Renderer;
             public Mesh Original;
             public Mesh Modified;
             public int Stage;
+#if VG_NEXT
+            public GameObject Cloth;
+#endif
 
             public void Restore()
             {
+#if VG_NEXT
+                if (Cloth != null)
+                {
+                    Cloth.SetActive(false);
+                    UnityEngine.Object.Destroy(Cloth);
+                }
+#endif
                 if (Renderer != null && Renderer.sharedMesh == Modified) Renderer.sharedMesh = Original;
                 if (Modified != null) UnityEngine.Object.Destroy(Modified);
             }
         }
 
         private readonly Dictionary<int, PregnancyMesh> pregnancyMeshes = new Dictionary<int, PregnancyMesh>();
-        private readonly Dictionary<Transform, Vector3> childScales = new Dictionary<Transform, Vector3>();
         private readonly HashSet<int> visiblePregnancies = new HashSet<int>();
+        private readonly List<int> stalePregnancies = new List<int>();
+#endif
+        private readonly Dictionary<Transform, Vector3> childScales = new Dictionary<Transform, Vector3>();
         private readonly HashSet<int> adultAgeReported = new HashSet<int>();
         private readonly HashSet<Transform> visibleChildren = new HashSet<Transform>();
-        private readonly List<int> stalePregnancies = new List<int>();
         private readonly List<Transform> staleChildren = new List<Transform>();
         private bool visualWarningLogged;
 
@@ -39,10 +51,17 @@ namespace VillageGenerations
         {
             var village = GlobalSaveController.CurrentVillageData;
             if (village == null || !ReferenceEquals(village, runtimeVillage)) return;
+#if VG_WARDROBE
+            ScheduleOutfits(state);
+            if (state.Pregnancies.Count == 0 && state.FamilyLinks.Count == 0 &&
+                outfits.Count == 0 && childScales.Count == 0) return;
+            visibleOutfits.Clear();
+#else
             if (state.Pregnancies.Count == 0 && state.FamilyLinks.Count == 0 &&
                 pregnancyMeshes.Count == 0 && childScales.Count == 0) return;
 
             visiblePregnancies.Clear();
+#endif
             visibleChildren.Clear();
             try
             {
@@ -64,7 +83,12 @@ namespace VillageGenerations
                     }
 
                     var pregnancy = state.Pregnancies.Find(item => item.MotherId == id);
+#if VG_WARDROBE
+                    if ((pregnancy != null || (link != null && age < 16)) && !state.HandledLosses.Contains(id))
+                        UpdateOutfit(worker, link != null ? age : 16, pregnancy);
+#else
                     if (pregnancy != null) ApplyPregnancyMesh(worker, pregnancy, village.DateAndTime.DaysTotal);
+#endif
                 }
             }
             catch (Exception exception)
@@ -76,6 +100,9 @@ namespace VillageGenerations
                 }
             }
 
+#if VG_WARDROBE
+            PruneOutfits();
+#else
             stalePregnancies.Clear();
             foreach (int id in pregnancyMeshes.Keys)
                 if (!visiblePregnancies.Contains(id)) stalePregnancies.Add(id);
@@ -84,6 +111,7 @@ namespace VillageGenerations
                 pregnancyMeshes[id].Restore();
                 pregnancyMeshes.Remove(id);
             }
+#endif
 
             staleChildren.Clear();
             foreach (var entry in childScales)
@@ -104,7 +132,14 @@ namespace VillageGenerations
                 childScales.Add(model, initial);
                 Logger.LogInfo("Family appearance: scaling live worker " + workerId + " at age " + age + ".");
             }
+#if VG_NEXT
+            // Both rigs share the same child growth curve. Preserve native aspect
+            // ratio and restore each person's original scale when they turn 16.
+            float target = Mathf.Lerp(0.56f, 0.84f, (age - 1f) / 14f);
+            float factor = initial.y > 0.001f ? target / initial.y : 1f;
+#else
             float factor = Mathf.Lerp(0.65f, 1f, (age - 1f) / 15f);
+#endif
             Vector3 scale = initial * factor;
             if ((model.localScale - scale).sqrMagnitude > 0.000001f) model.localScale = scale;
         }
@@ -117,8 +152,12 @@ namespace VillageGenerations
                 if (parts[i] != null && parts[i].gameObject.activeSelf) parts[i].gameObject.SetActive(false);
         }
 
+#if !VG_WARDROBE
         private void ApplyPregnancyMesh(HumanoidInstance worker, Pregnancy pregnancy, long day)
         {
+#if VG_NEXT
+            if(!summerBump.Value) return;
+#endif
             long beginning = pregnancy.BeganDay ?? (pregnancy.LatePregnancyDay.HasValue
                 ? 2L * pregnancy.LatePregnancyDay.Value - pregnancy.DueDay
                 : pregnancy.DueDay - Math.Max(1, GestationDays.Value));
@@ -134,7 +173,12 @@ namespace VillageGenerations
             if (pregnancyMeshes.TryGetValue(id, out PregnancyMesh current))
             {
                 if (current.Stage == stage && current.Renderer != null && current.Renderer.gameObject.activeInHierarchy &&
+#if VG_NEXT
+                    (current.Cloth!=null ? current.Renderer.sharedMesh==current.Original :
+                        current.Renderer.sharedMesh==current.Modified)) return;
+#else
                     current.Renderer.sharedMesh == current.Modified) return;
+#endif
                 current.Restore();
                 pregnancyMeshes.Remove(id);
             }
@@ -142,7 +186,17 @@ namespace VillageGenerations
             foreach (var renderer in view.GetComponentsInChildren<SkinnedMeshRenderer>(false))
             {
                 Mesh original = renderer.sharedMesh;
+#if VG_NEXT
+                if (renderer.name != "Female" || original == null) continue;
+                if(!original.isReadable)
+                {
+                    PregnancyMesh cloth=CreateSummerCloth(renderer,view.transform,stage);
+                    if(cloth!=null) pregnancyMeshes[id]=cloth;
+                    break;
+                }
+#else
                 if (renderer.name != "Female" || original == null || !original.isReadable) continue;
+#endif
                 Mesh modified = ShapeAbdomen(original, renderer.transform, view.transform, stage);
                 if (modified == null) continue;
                 renderer.sharedMesh = modified;
@@ -161,7 +215,9 @@ namespace VillageGenerations
                 var blueprint = item?.Blueprint;
                 if (blueprint == null) continue;
                 if ((blueprint.EquipmentSlots & EquipmentSlotType.BodyArmor) != 0) return false;
-                if ((blueprint.EquipmentSlots & EquipmentSlotType.Body) != 0 && blueprint.GetID() == "summer_clothes")
+                string itemId=blueprint.GetID();
+                if ((blueprint.EquipmentSlots & EquipmentSlotType.Body) != 0 &&
+                    (itemId == "summer_clothes" || (itemId!=null && itemId.EndsWith("_summer_clothes",StringComparison.Ordinal))))
                     summerClothes = true;
             }
             return summerClothes;
@@ -198,10 +254,18 @@ namespace VillageGenerations
             return result;
         }
 
+#endif
         private void ClearFamilyVisuals()
         {
+#if VG_WARDROBE
+            ClearOutfits();
+#else
+#if VG_NEXT
+            wardrobePending.Clear();
+#endif
             foreach (var entry in pregnancyMeshes.Values) entry.Restore();
             pregnancyMeshes.Clear();
+#endif
             foreach (var entry in childScales)
                 if (entry.Key != null) entry.Key.localScale = entry.Value;
             childScales.Clear();

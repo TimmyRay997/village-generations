@@ -35,6 +35,26 @@ namespace VillageGenerations
             if (agingMode.Value != mode) SetConfigValue(agingMode, mode);
         }
 
+        private static int NextAge(int age, AgingMode mode)
+        {
+            if (mode == AgingMode.Everyone) return age + 4;
+            if (mode == AgingMode.ChildrenOnly && age < 18) return Math.Min(18, age + 4);
+            return age + 1;
+        }
+
+        // The native birthday can run on either side of our once-per-day update.
+        // Project the age without advancing the marker. Only the daily update
+        // advances LastAnniversary, including when a save is loaded on that day.
+        private static int ProjectChildAge(AgingRecord record, long today, int yearLength, AgingMode mode)
+        {
+            if (record == null || yearLength <= 0 || record.LastAnniversary < 0 ||
+                record.LastAnniversary > today || record.EffectiveAge < 1 || record.EffectiveAge >= 22) return 0;
+            long years = (today - record.LastAnniversary) / yearLength;
+            int age = record.EffectiveAge;
+            while (years-- > 0 && age < 22) age = NextAge(age, mode);
+            return age < 22 ? age : 0;
+        }
+
         private void UpdateAcceleratedAging(SaveState state, IList<object> workers)
         {
             var date = WorldDate.Current;
@@ -48,8 +68,13 @@ namespace VillageGenerations
                 if (!state.Aging.TryGetValue(id, out AgingRecord record))
                 {
                     if (agingMode.Value == AgingMode.Normal ||
-                        (agingMode.Value == AgingMode.ChildrenOnly && current >= 18)) continue;
+                        (agingMode.Value == AgingMode.ChildrenOnly && current >= 18 && current != 22)) continue;
                     FamilyLink birth = state.FamilyLinks.Find(link => link.ChildId == id);
+                    // A legacy or freshly loaded save may already contain the
+                    // native minimum age. Correct it before recording a new baseline.
+                    if (birth != null && current == 22)
+                        current = RestoreRecordedChildAge(person, birth, current);
+                    if (agingMode.Value == AgingMode.ChildrenOnly && current >= 18) continue;
                     long anniversary = date.DaysTotal;
                     if (birth?.BirthDay != null && birth.BirthDay.Value <= date.DaysTotal)
                         anniversary -= (date.DaysTotal - birth.BirthDay.Value) % date.DaysInYear;
@@ -60,10 +85,7 @@ namespace VillageGenerations
                 long elapsedYears = (date.DaysTotal - record.LastAnniversary) / date.DaysInYear;
                 for (long year = 0; year < elapsedYears; year++)
                 {
-                    if (agingMode.Value == AgingMode.Everyone) record.EffectiveAge += 4;
-                    else if (agingMode.Value == AgingMode.ChildrenOnly && record.EffectiveAge < 18)
-                        record.EffectiveAge = Math.Min(18, record.EffectiveAge + 4);
-                    else record.EffectiveAge++;
+                    record.EffectiveAge = NextAge(record.EffectiveAge, agingMode.Value);
                 }
                 if (elapsedYears > 0) record.LastAnniversary += elapsedYears * date.DaysInYear;
                 if (record.EffectiveAge > current) SetChildAge(person, record.EffectiveAge);

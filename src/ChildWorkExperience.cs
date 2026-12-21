@@ -59,7 +59,7 @@ namespace VillageGenerations
             };
             foreach (string source in sources)
             {
-                Type type = AccessTools.TypeByName(source);
+                Type type = typeof(HumanoidInstance).Assembly.GetType(source);
                 if (type == null) continue;
                 foreach (MethodInfo method in RewardMethods(type)) yield return method;
                 foreach (Type nested in type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))

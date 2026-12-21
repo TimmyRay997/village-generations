@@ -75,29 +75,33 @@ namespace VillageGenerations
             return key;
         }
 
+        private static readonly Type RepositoryType=typeof(NSMedieval.StatsSystem.EffectorRepository);
+        private static readonly FieldInfo DictionaryField=FindField(RepositoryType,"dictionary");
+        private static readonly FieldInfo RepositoryField=FindField(RepositoryType,"repository");
+        private static IDictionary registered;
+        private static int registeredCount;
+
         internal static bool EnsureRegistered()
         {
-            Type repositoryType = AccessTools.TypeByName("NSMedieval.StatsSystem.EffectorRepository");
-            Type effectorType = AccessTools.TypeByName("NSMedieval.StatsSystem.StatEffector");
-            Type holderType = AccessTools.TypeByName("NSMedieval.StatsSystem.EffectDetailsHolder");
-            Type effectorEnum = AccessTools.TypeByName("NSMedieval.StatsSystem.EffectorType");
-            if (repositoryType == null || effectorType == null || holderType == null || effectorEnum == null) return false;
-            object repositoryInstance = GetSingleton(repositoryType);
+            var repositoryInstance = NSMedieval.StatsSystem.EffectorRepository.Instance;
             if (repositoryInstance == null) return false;
 
-            FieldInfo dictionaryField = FindField(repositoryType, "dictionary");
-            FieldInfo repositoryListField = FindField(repositoryType, "repository");
-            IDictionary dictionary = dictionaryField == null ? null : dictionaryField.GetValue(repositoryInstance) as IDictionary;
-            IList repositoryList = repositoryListField == null ? null : repositoryListField.GetValue(repositoryInstance) as IList;
+            IDictionary dictionary = DictionaryField?.GetValue(repositoryInstance) as IDictionary;
+            if (dictionary!=null && ReferenceEquals(dictionary,registered) && dictionary.Count==registeredCount
+                && dictionary.Contains(Specs[0].Id)) return true;
+            IList repositoryList = RepositoryField?.GetValue(repositoryInstance) as IList;
             if (dictionary == null || repositoryList == null) return false;
 
             foreach (EffectSpec spec in Specs)
             {
                 if (dictionary.Contains(spec.Id)) continue;
-                object effect = CreateEffect(effectorType, holderType, effectorEnum, spec);
+                object effect = CreateEffect(typeof(NSMedieval.StatsSystem.StatEffector),
+                    typeof(NSMedieval.StatsSystem.EffectDetailsHolder),typeof(NSMedieval.StatsSystem.EffectorType),spec);
                 dictionary.Add(spec.Id, effect);
                 repositoryList.Add(effect);
             }
+            registered=dictionary;
+            registeredCount=dictionary.Count;
             return true;
         }
 
@@ -149,19 +153,6 @@ namespace VillageGenerations
             SetField(effectorType, effect, "effects", effectDetails);
             AccessTools.Method(effectorType, "OnAfterDeserialize")?.Invoke(effect, null);
             return effect;
-        }
-
-        private static object GetSingleton(Type type)
-        {
-            PropertyInfo property = AccessTools.Property(type, "Instance");
-            MethodInfo getter = property == null ? null : property.GetGetMethod(true);
-            if (getter != null && getter.IsStatic && property.GetIndexParameters().Length == 0)
-            {
-                object instance = property.GetValue(null, null);
-                if (instance != null) return instance;
-            }
-            FieldInfo field = FindField(type, "instance");
-            return field == null || !field.IsStatic ? null : field.GetValue(null);
         }
 
         private static FieldInfo FindField(Type type, string name)

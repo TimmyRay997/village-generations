@@ -1,11 +1,11 @@
-# 聚落世代 0.4.0 启动排查
+# 聚落世代 0.5.3 启动排查
 
 ## Windows 首次安装
 
-在含有 `Going Medieval.exe` 的目录安装 BepInEx 5.4.23.6 x64，再将测试包里的 `BepInEx` 文件夹合并到该目录。测试包不含加载器。退出游戏，在解压后的测试包根目录打开 PowerShell，替换游戏路径后运行以下命令。
+在含有 `Going Medieval.exe` 的目录安装 BepInEx 5.4.23.6 x64，再将安装包里的 `BepInEx` 文件夹合并到该目录。安装包不含加载器。退出游戏，在解压后的安装包根目录打开 PowerShell，替换游戏路径后运行以下命令。
 
 ```powershell
-.\tools\Set-GoingMedievalEntry.ps1 -GameDirectory "E:\games\Going Medieval v1.2.24g"
+.\tools\Set-GoingMedievalEntry.ps1 -GameDirectory "D:\Games\Going Medieval"
 ```
 
 首次启动前也可以运行。脚本会在缺少 BepInEx.cfg 时创建入口配置，已有默认配置则先备份再修改。入口会影响所有插件，遇到其他自定义入口请先核对兼容性。

@@ -17,6 +17,8 @@ namespace VillageGenerations {
         public void Restore(string file, string dest) { RestoreFamily(file, dest); }
         public void Backup(string file, string dest) { ArchiveFamily(file, dest, File.ReadAllText(dest)); }
         public bool Create(string dest) { return PublishMissing(dest, "conflict"); }
+        public string Pending(string save,string dest) {return PendingFamily(save,dest);}
+        public bool Preserve(string save,string dest,string json) {return TryPreserveSnapshot(save,dest,json);}
     }
 }
 "@
@@ -49,3 +51,15 @@ Set-Content "$old/bad.json" '{"SchemaVersion":999,"FamilyLinks":[]}'
 try { $first.Restore($file,"$root/e/bad.json"); throw 'Accepted future schema' } catch [IO.InvalidDataException] {}
 if (Test-Path "$root/e/bad.json") { throw 'Invalid data published' }
 'PASS legacy, shared restore, local and archive conflicts, changed revision, future schema'
+$pendingJson='{"FamilyLinks":[],"LastProcessedDay":123}'
+if(!$first.Preserve($file,$conflict,$pendingJson)){throw 'Missing pending recovery'}
+$pending=$first.Pending($file,$conflict)
+if(!$pending -or [IO.File]::ReadAllText($pending) -ne $pendingJson){throw 'Wrong pending recovery'}
+if($first.Preserve($file,$conflict,'{"FamilyLinks":[]}')){throw 'Recovered conflict overwritten'}
+if((Get-FileHash $conflict).Hash -ne $before){throw 'Old local file damaged'}
+Set-Content $file 'revision C'
+if($first.Pending($file,$conflict)){throw 'Recovery used for wrong save'}
+Set-Content $file 'revision B'
+[IO.File]::SetLastWriteTimeUtc($conflict,[DateTime]::UtcNow.AddMinutes(1))
+if($first.Pending($file,$conflict)){throw 'Recovery overrides later user repair'}
+'PASS pending recovery matches only its exact revision, respects manual fixes and preserves conflicts'

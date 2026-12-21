@@ -1,0 +1,52 @@
+聚落世代 · Village Generations 0.5.3
+Windows x64 · Unity Mono · BepInEx 5.4.23.6
+
+《前往中世纪》Windows x64，游戏 1.2.24g 实测。需要 BepInEx 5 x64 Mono。
+本包是家庭模组，可单独运行。Ctrl+F7 打开婚配和家谱，Ctrl+F8 打开设置。人物美化是另一个可选模组 Village Looks。
+
+安装 BepInEx 后先备份配置，核对加载入口。游戏关闭时在解压后的安装包里打开 PowerShell，替换游戏路径再运行
+.\tools\Set-GoingMedievalEntry.ps1 -GameDirectory "D:\Games\Going Medieval"
+已有 MainMenuView.Start 入口时跳过。两个包合装只需配置一次。该设置会影响所有 BepInEx 插件，已有其他自定义入口时先检查兼容性。
+如果脚本无法运行，手工修改前先备份 BepInEx/config/BepInEx.cfg。在已有的 [Preloader.Entrypoint] 段确认以下三行
+Assembly = Assembly-CSharp.dll
+Type = MainMenuView
+Method = Start
+
+On first install, check the loader entry above with the game closed. If needed, run the PowerShell command from the extracted ZIP with your actual game directory. Configure this only once for both plugins. The setting affects all BepInEx mods, so check compatibility before changing a custom entry. To edit manually, back up BepInEx/config/BepInEx.cfg first.
+安装与排障 / Instructions
+https://github.com/TimmyRay997/village-generations/blob/v0.5.3/docs/install.md
+
+安装
+1. 退出游戏，备份游戏存档和原有 BepInEx/config 目录。保留家庭数据。
+2. 确认 BepInEx 5 已能在含 Going Medieval.exe 的游戏目录加载。
+3. 将本包的 BepInEx 文件夹合并进该目录。旧版请原位替换 DLL，勿保留多个副本。
+   BepInEx/plugins/VillageGenerations/VillageGenerations.dll
+4. 启动游戏，进档前在家庭菜单开启本局玩法。外观选项默认关闭，已有设置会保留。
+5. 在设置中按需勾选儿童体型和童装、孕装与显怀。开启孕装后可选全孕期覆盖身甲，以及孕中晚期空手托腹。
+
+如果主菜单没有按钮
+查看 BepInEx/LogOutput.log，确认有 Loading [Village Generations 0.5.3]。
+首次启动生成 BepInEx/config/local.villagegenerations.goingmedieval.cfg。
+退出游戏后编辑现有键，无需复制同名分区或新建家庭数据。要自动启用并显示全部新衣服可设置
+
+[General]
+AutoEnable = true
+
+[Appearance]
+ChildOutfits = true
+MaternityOutfits = true
+MaternityOverArmor = true
+MaternityPose = true
+
+说明
+正常孕装只在孕中期以后穿普通夏装或冬装且未穿身甲时显示。
+全孕期模式可盖住身甲，头盔、武器、盾牌和防护效果保留。
+托腹只作用于孕装，跑动和作业时退回原动作。少数大幅动作、工具和腰包仍可能局部穿模。
+只想恢复外观时关闭这些选项即可，无需删除存档。完整卸载前请备份家庭数据，退出游戏后将插件移出 plugins。
+多人共用同一安装时，AutoEnable = true 会影响随后加载的其他存档，可在主菜单另行选择。
+
+English
+Install BepInEx 5 x64 for Unity Mono first. Close the game and back up your saves and existing BepInEx/config folder. Merge the packaged BepInEx folder into the directory containing Going Medieval.exe. Keep one copy of the DLL. Village Looks is optional.
+Enable the family simulation before loading your settlement. Ctrl+F7 opens the family roster and Ctrl+F8 opens settings. Outfit settings are opt-in. The four appearance keys above enable children's outfits, maternity clothes, a full-term visual override for body armour and the optional resting hand gesture. The gesture uses separate cosmetic joints. Headgear, weapons, shields and armour stats are retained. Extreme motions and accessories may still clip.
+If the button is missing, verify the plugin version in BepInEx/LogOutput.log. After the first launch, close the game and edit the existing config keys shown above. Set AutoEnable to true only if you want the simulation enabled by default. Keep your family records when changing DLLs.
+Tested on 1.2.24g. The 1.2.13 API build was checked at compile time only. No game files, mod loader or test utilities are included.

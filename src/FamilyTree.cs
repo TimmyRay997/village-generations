@@ -23,9 +23,13 @@ namespace VillageGenerations
             familyTreePerson = person;
             familyTreeRows.Clear();
             if (String.IsNullOrEmpty(person) || !TryLoadState(out SaveState state, out _, out _)) return;
-            object manager = FindSingletonOrSceneObject("NSMedieval.Manager.WorkerManager");
+            object manager = NSMedieval.Manager.WorkerManager.Instance;
             if (manager == null) return;
             IList<object> workers = GetFamilyWorkers(manager);
+#if TREE_PREVIEW
+            BuildPedigreeView(state, person, workers);
+            return;
+#else
             AddTreeRow("本人", person, workers);
             FamilyLink origin = state.FamilyLinks.Find(link => link.ChildId == person);
             if (origin != null)
@@ -41,6 +45,7 @@ namespace VillageGenerations
                     if (grandchild.ParentIds.Contains(child.ChildId))
                         AddTreeRow("    孙辈", grandchild.ChildId, workers);
             }
+#endif
         }
 
         private void AddTreeRow(string section, string id, IList<object> workers)

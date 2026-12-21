@@ -1,0 +1,46 @@
+村民外观 · Village Looks 0.1.0
+Windows x64 · Unity Mono · BepInEx 5.4.23.6
+
+《前往中世纪》Windows x64，游戏 1.2.24g 实测。需要 BepInEx 5 x64 Mono。
+只装本包就能使用。没有家庭模组时，人物根据地图种子和自身编号获得稳定外观，不生成虚构亲属。
+
+安装 BepInEx 后先备份配置，核对加载入口。游戏关闭时在解压后的安装包里打开 PowerShell，替换游戏路径再运行
+.\tools\Set-GoingMedievalEntry.ps1 -GameDirectory "D:\Games\Going Medieval"
+已有 MainMenuView.Start 入口时跳过。两个包合装只需配置一次。该设置会影响所有 BepInEx 插件，已有其他自定义入口时先检查兼容性。
+如果脚本无法运行，手工修改前先备份 BepInEx/config/BepInEx.cfg。在已有的 [Preloader.Entrypoint] 段确认以下三行
+Assembly = Assembly-CSharp.dll
+Type = MainMenuView
+Method = Start
+
+On first install, check the loader entry above with the game closed. If needed, run the PowerShell command from the extracted ZIP with your actual game directory. Configure this only once for both plugins. The setting affects all BepInEx mods, so check compatibility before changing a custom entry. To edit manually, back up BepInEx/config/BepInEx.cfg first.
+安装与排障 / Instructions
+https://github.com/TimmyRay997/village-generations/blob/v0.5.3/docs/install.md
+
+安装
+1. 退出游戏，先备份已有设置。确认含 Going Medieval.exe 的目录已有可用的 BepInEx 5。
+2. 合并本包中的 BepInEx 文件夹。最终文件应该位于
+   BepInEx/plugins/VillageLooks/VillageLooks.dll
+3. 启动后读档即生效。默认保留无眼睛的留白脸。日志中可搜索 Village Looks ready 和 Village Looks applied。
+4. 单独使用时可退出游戏，编辑自动生成的 BepInEx/config/local.villagelooks.goingmedieval.cfg，然后重启。
+   合装 Village Generations 0.5.3 时也可在其设置页里调节。不要装多个同名 DLL。
+
+[Appearance]
+Faces = true
+Hairstyles = true
+AdultBodies = true
+FamilyResemblance = true
+PaintedFaces = false
+
+Faces 控制头型、下颌和面部轮廓。关闭后恢复原版头部。
+Hairstyles 适配支持的发型、胡须和发色，需要开启 Faces。
+PaintedFaces 是可选的彩绘五官，包括眼睛。默认关闭，关闭时模型上没有眼睛、眉毛或唇线。
+AdultBodies 在普通夏装、冬装上显示 16–17 岁过渡学徒装、18 岁起的不同体型和便服。
+FamilyResemblance 在合装且开启家庭玩法后读取亲子关系。每位有完整双亲记录的孩子从父母各继承五项。瞳色只在开启五官后显示。
+不改原版属性、战斗数值、装备和家庭存档。只替换聚落中的实时人物。戴头部装备时保留原版头部，身甲覆盖便服，家庭模组的童装与孕装优先。陌生发型保留原样。未承诺与其他替换同一模型的模组兼容。
+卸载时退出游戏，将本包 DLL 移出 plugins 即可。无需删除家庭数据或还原存档。
+
+English
+Start with BepInEx 5 x64 for Unity Mono. Exit the game and merge the BepInEx folder into the directory containing Going Medieval.exe. Keep one VillageLooks.dll. The plugin works by itself. After first launch, close the game to change the generated config above. The appearance controls also appear in the companion menu with Village Generations 0.5.3.
+Faces enables shaped heads. Hairstyles fits supported hair and beards. PaintedFaces is off by default, leaving the face free of eyes, brows and lip lines. AdultBodies shows apprentice clothes at ages 16–17 and three adult build ranges from age 18, in supported summer and winter clothes.
+FamilyResemblance reads parent links from the optional active family mod. A child with two known parents gets five traits from each. Iris colour is not visible until painted features are enabled. Founders use the map seed and their existing ID. No extra save or stat edits.
+Native hats and armour take precedence. Family outfits can take over the body without removing the custom head. Other model replacers may conflict. To uninstall, close the game and remove this DLL. Tested on 1.2.24g. The 1.2.13 API build was checked at compile time only. No game assets, mod loader or test utilities are bundled.
